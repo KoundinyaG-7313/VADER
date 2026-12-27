@@ -1,0 +1,11 @@
+[package]
+name = "vader-agent"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+tokio.workspace = true
+vader-core = { path = "../vader-core" }
+vader-crypto = { path = "../vader-crypto" }
+vader-events = { path = "../vader-events" }

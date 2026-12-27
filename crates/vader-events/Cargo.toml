@@ -1,0 +1,10 @@
+[package]
+name = "vader-events"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+uuid.workspace = true
+vader-core = { path = "../vader-core" }

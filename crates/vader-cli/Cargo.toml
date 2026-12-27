@@ -1,0 +1,9 @@
+[package]
+name = "vader-cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+clap.workspace = true
+vader-crypto = { path = "../vader-crypto" }
+
