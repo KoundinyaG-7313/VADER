@@ -1,10 +1,10 @@
-use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::mpsc;
 use vader_core::PolicyAuthority;
 use vader_crypto::LogRatchet;
 use vader_events::{SecurityEvent};
 use std::fs::File;
 use std::io::Read;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 mod proc_collector;
 use std::sync::Arc;
@@ -27,10 +27,18 @@ async fn main() {
     let (tx, mut rx) = mpsc::channel::<SecurityEvent>(1024);
     let dropped_events = Arc::new(AtomicU64::new(0));
 
+    let shutdown = Arc::new(AtomicBool::new(false));
+
     //Simulation
     let collector_dropped = Arc::clone(&dropped_events);
-    tokio::spawn(async move {
-        proc_collector::run_proc_collector(tx, collector_dropped, Duration::from_millis(250)).await;
+    let collector_shutdown = Arc::clone(&shutdown);
+    let collector_handle = std::thread::spawn(move || {
+        proc_collector::run_proc_collector(
+            tx,
+            collector_dropped,
+            collector_shutdown,
+            Duration::from_millis(250),
+        );
     });
 
     //use generated keys instead of hardcoded keys
@@ -40,7 +48,8 @@ async fn main() {
     loop {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {
-                println!("\n[vader-agent] shutdown signal received.");
+                println!("\n[vader-agent] shutdown signal received, draining queue...");
+                shutdown.store(true, Ordering::Relaxed);
                 break;
             }
             Some(ev) = rx.recv() => {
@@ -62,4 +71,19 @@ async fn main() {
             }
         }
     }
+
+    while let Ok(ev) = rx.try_recv() {
+        let bytes = serde_json::to_vec(&ev).expect("event serialization failed");
+        let sealed = ratchet.seal_batch(&bytes);
+        let (pid, ppid, uid) = ev.process.as_ref().map_or((0,0,0), |p| {
+            (p.identity.pid, p.ppid, p.uid)
+        });
+        println!(
+            "[vader-agent] sealed seq={} pid={} ppid={} uid={} dropped={}",
+            sealed.sequence, pid, ppid, uid, dropped_events.load(Ordering::Relaxed)
+        );
+    }
+
+    let _ = collector_handle.join();
+    println!("[vader-agent] clean shutdown complete.");
 }

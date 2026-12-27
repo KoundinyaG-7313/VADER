@@ -3,6 +3,8 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tokio::sync::mpsc;
 use vader_core::{ProcessIdentity, Tainted};
 use vader_events::{EventCategory, ProcessContext, SecurityEvent, Severity};
@@ -78,9 +80,10 @@ pub fn snapshot_processes(boot_id: &str) -> Vec<ProcessContext> {
 }
 
 ///poll procs on fixed interval and emit Security Events for new processes
-pub async fn run_proc_collector(
+pub fn run_proc_collector(
     tx: mpsc::Sender<SecurityEvent>,
     dropped_events: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    shutdown: Arc<AtomicBool>,
     poll_interval: Duration,
 ) {
     let boot_id = read_boot_id();
@@ -98,10 +101,12 @@ pub async fn run_proc_collector(
         seen.len()
     );
 
-    let mut ticker = tokio::time::interval(poll_interval);
-    loop {
-        ticker.tick().await;
-
+   while !shutdown.load(Ordering::Relaxed) {
+        std::thread::sleep(poll_interval);
+        if shutdown.load(Ordering::Relaxed) {
+            break;
+        }
+        
         let current_procs = snapshot_processes(&boot_id);
         let mut current_ids = HashSet::with_capacity(current_procs.len());
 
@@ -115,13 +120,13 @@ pub async fn run_proc_collector(
                 ev.process = Some(proc_ctx);
 
                 if tx.try_send(ev).is_err() {
-                    dropped_events.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    dropped_events.fetch_add(1, Ordering::Relaxed);
                 }
             }
         }
-        //Replacing Seen with Current IDs so we don't have deadahh memory leaks
+        //Replacing seen with current IDs so that there are no deadahh memory leaks
         seen = current_ids;
-    }
+   }
 }
 
 #[cfg(test)]
