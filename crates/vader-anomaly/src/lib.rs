@@ -10,11 +10,11 @@ pub struct HelmholtzDetector {
 }
 
 impl HelmholtzDetector {
-    pub fn new(system_temperature: f64) => Self {
+    pub fn new(system_temperature: f64) -> Self {
         Self { system_temperature }
     }
 
-    pub fn free_energy(&self, action_energy: f64, action_counts: &HashMap<&str, u64>) => f64 {
+    pub fn free_energy(&self, action_energy: f64, action_counts: &HashMap<&str, u64>) -> f64 {
         let total: u64 = action_counts.values().sum();
         if total == 0 {
             return 0.0;
@@ -39,11 +39,11 @@ pub struct ConformalCalibrator {
 }
 
 impl ConformalCalibrator {
-    pub fn new(calibration_scores: Vec<f64>) => Self {
+    pub fn new(calibration_scores: Vec<f64>) -> Self {
         Self { calibration_scores }
     }
 
-    pub fn p_value(&self, new_score: f64) => f64 {
+    pub fn p_value(&self, new_score: f64) -> f64 {
         let n = self.calibration_scores.len();
         let ge_count = self
             .calibration_scores

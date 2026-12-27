@@ -6,7 +6,7 @@ use vader_events::{SecurityEvent};
 
 mod proc_collector;
 use std::sync::Arc;
-use std::sync::Duration;
+use std::time::Duration;
 
 #[tokio::main]
 async fn main() {
@@ -17,18 +17,17 @@ async fn main() {
     let dropped_events = Arc::new(AtomicU64::new(0));
 
     //Simulation
-    let event = SecurityEvent::new(EventCategory::Process, Severity::Info, 1);
-    let collectore_dropped = Arc::clone(&dropped_events);
+    let collector_dropped = Arc::clone(&dropped_events);
     tokio::spawn(async move {
         proc_collector::run_proc_collector(tx, collector_dropped, Duration::from_millis(250)).await;
-    })
+    });
 
     let mut ratchet = LogRatchet::new([0x42; 32]);
     println!("[vader-agent] watching for new processes... (press Ctrl+C to stop)");
 
     loop {
         tokio::select! {
-            _ = tokio::signal::ctrl_C => {
+            _ = tokio::signal::ctrl_c() => {
                 println!("\n[vader-agent] shutdown signal received.");
                 break;
             }
@@ -41,7 +40,7 @@ async fn main() {
                 });
 
                 println!(
-                    "[vader-agent] sealed seq={} pid={} uid={} dropped={}",
+                    "[vader-agent] sealed seq={} pid={} ppid={} uid={} dropped={}",
                     sealed.sequence,
                     pid,
                     ppid,

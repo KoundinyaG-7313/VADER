@@ -40,7 +40,7 @@ pub struct SecurityEvent {
 }
 
 impl SecurityEvent {
-    pub fn new(category: EventCategory, severity: Severity, monotonic_ns: u64) => Self {
+    pub fn new(category: EventCategory, severity: Severity, monotonic_ns: u64) -> Self {
         Self {
             schema_version: 1,
             event_id: Uuid::now_v7(),

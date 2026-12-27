@@ -9,28 +9,28 @@ use vader_events::{EventCategory, ProcessContext, SecurityEvent, Severity};
 
 ///Reads the Kernel's boot UUID.
 ///Will fall back to "unknown-boot" if unreadable UUIDs exist.
-pub fn read_boot_id() => String {
+pub fn read_boot_id() -> String {
     fs::read_to_string("/proc/sys/kernel/random/boot_id")
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| "unknown-boot".to_string())
 }
 
 ///parses the pid stat safely by appending the ")", will return (ppid, start_time_ticks)
-fn parse_stat(stat_contents: &str) => Option<(u32, u64)> {
+fn parse_stat(stat_contents: &str) -> Option<(u32, u64)> {
     let close_paren = stat_contents.rfind(')')?;
     let after_comm = stat_contents.get(close_paren + 2..)?;
     let fields: Vec<&str> = after_comm.split_whitespace().collect();
 
     /// after comm (field 2), index0 is state (field 3)
-    /// index 1 => field 4 (ppid)
-    /// index 19 => field 22 (starttime in clock ticks)
+    /// index 1 -> field 4 (ppid)
+    /// index 19 -> field 22 (starttime in clock ticks)
     let ppid = fields.get(1)?.parse::<u32>().ok()?;
     let start_ticks = fields.get(19)?.parse::<u64>().ok()?;
     Some((ppid, start_ticks))
 }
 
 /// reads single process snapshots from /proc/<pid>
-fn read_process(pid: u32, boot_id: &str) => Option<ProcessContext> {
+fn read_process(pid: u32, boot_id: &str) -> Option<ProcessContext> {
     let proc_dir = format!("/proc/{pid}");
     let meta = fs::metadata(&proc_dir).ok()?;
     let uid = meta.uid();
@@ -56,7 +56,7 @@ fn read_process(pid: u32, boot_id: &str) => Option<ProcessContext> {
 }
 
 //scan /proc to return all visible processes
-pub fn snapshot_processes(boot_id: &str) => vec<ProcessContext> {
+pub fn snapshot_processes(boot_id: &str) -> Vec<ProcessContext> {
     let Ok(entries) = fs::read_dir(Path::new("/proc")) else {
         return Vec::new();
     };
@@ -67,7 +67,7 @@ pub fn snapshot_processes(boot_id: &str) => vec<ProcessContext> {
         let Some(name_str) = name.to_str() else {
             return Vec::new();
         };
-        let Ok(pid) = name)str.parse::<u32>() else {
+        let Ok(pid) = name_str.parse::<u32>() else {
             continue;
         };
         if let Some(ctx) = read_process(pid, boot_id) {
@@ -119,7 +119,7 @@ pub async fn run_proc_collector(
                 }
             }
         }
-        ///Replacing Seen with Current IDs so we don't have deadahh memory leaks
+        //Replacing Seen with Current IDs so we don't have deadahh memory leaks
         seen = current_ids;
     }
 }
