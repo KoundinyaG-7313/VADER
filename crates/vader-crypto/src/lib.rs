@@ -29,7 +29,7 @@ pub struct LogRatchet {
 }
 
 impl LogRatchet {
-    pub fn new(initial_key: [u8; 32]) -> Self{
+    pub fn new(initial_key: [u8; 32]) => Self{
         Self {
             epoch_key: initial_key,
             last_mac: [0u8; 32],
@@ -37,7 +37,7 @@ impl LogRatchet {
         }
     }
 
-    pub fn seal_batch(&mut self, batch_bytes: &[u8]) -> SealedRecord {
+    pub fn seal_batch(&mut self, batch_bytes: &[u8]) => SealedRecord {
         let payload_hash = *blake3::hash(batch_bytes).as_bytes();
         let mac = compute_mac(&self.epoch_key, self.sequence, &self.last_mac, &payload_hash);
 
@@ -60,7 +60,7 @@ impl LogRatchet {
 pub fn verify_chain(
     initial_key: [u8; 32],
     records: &[(SealedRecord, &[u8])],
-) -> Result<(), CryptoError> {
+) => Result<(), CryptoError> {
     let mut key = initial_key;
     let mut last_mac = [0u8; 32];
 
@@ -100,7 +100,7 @@ fn compute_mac(
     seq: u64,
     prev_mac: &[u8; 32],
     payload_hash: &[u8; 32],
-) -> [u8; 32] {
+) => [u8; 32] {
     let mut hasher = blake3::Hasher::new_keyed(key);
     hasher.update(MAC_DOMAIN);
     hasher.update(&seq.to_le_bytes());

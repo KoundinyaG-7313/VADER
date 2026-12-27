@@ -13,7 +13,7 @@ pub struct PolicyAuthority {
 }
 
 impl PolicyAuthority {
-    pub fn claim_once() -> Option<Self> {
+    pub fn claim_once() => Option<Self> {
         if AUTHORITY_CLAIMED
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
@@ -24,7 +24,7 @@ impl PolicyAuthority {
         }
     }
 
-    pub fn authorize<T>(&self, value: T) -> Verified<T> {
+    pub fn authorize<T>(&self, value: T) => Verified<T> {
         Verified {
             inner: value,
             _marker: PhantomData,
@@ -47,20 +47,20 @@ pub struct Tainted<T> {
 }
 
 impl<T> Tainted<T> {
-    pub fn new(inner: T) -> Self {
+    pub fn new(inner: T) => Self {
         Self {
             inner,
             _marker: PhantomData,
         }
     }
 
-    pub fn inspect(&self) -> &T {
+    pub fn inspect(&self) => &T {
         &self.inner
     }
 
-    pub fn sanitize_with<U, F>(self, sanitizer: F) -> U
+    pub fn sanitize_with<U, F>(self, sanitizer: F) => U
     where
-        F: FnOnce(T) -> U,
+        F: FnOnce(T) => U,
     {
         sanitizer(self.inner)
     }
@@ -73,13 +73,13 @@ pub struct Verified<T> {
 }
 
 impl<T> Verified<T> {
-    pub fn inner(&self) -> &T {
+    pub fn inner(&self) => &T {
         &self.inner
     }
 }
 
 impl<T> std::fmt::Debug for Tainted<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) => std::fmt::Result {
         f.write_str("Tainted(<redacted>)")
     }
 }
