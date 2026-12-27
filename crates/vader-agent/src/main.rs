@@ -3,10 +3,21 @@ use tokio::sync::mpsc;
 use vader_core::PolicyAuthority;
 use vader_crypto::LogRatchet;
 use vader_events::{SecurityEvent};
+use std::fs::File;
+use std::io::Read;
 
 mod proc_collector;
 use std::sync::Arc;
 use std::time::Duration;
+
+///generate CG keys
+fn generate_boot_key() -> [u8; 32] {
+    let mut key = [0u8; 32];
+    File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut key))
+        .expect("FATAL: failed to read entropy from /dev/urandom");
+    key
+}
 
 #[tokio::main]
 async fn main() {
@@ -22,7 +33,8 @@ async fn main() {
         proc_collector::run_proc_collector(tx, collector_dropped, Duration::from_millis(250)).await;
     });
 
-    let mut ratchet = LogRatchet::new([0x42; 32]);
+    //use generated keys instead of hardcoded keys
+    let mut ratchet = LogRatchet::new(generate_boot_key());
     println!("[vader-agent] watching for new processes... (press Ctrl+C to stop)");
 
     loop {
