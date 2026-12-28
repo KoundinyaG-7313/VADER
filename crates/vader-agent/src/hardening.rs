@@ -16,7 +16,7 @@ impl SecureKey {
 
         //lock mem b4 writing entropy to stay the hell away from swap
         let locked = unsafe {
-            libc::mlock(bytes.as.ptr() as *const libc::c_void, bytes.len()) == 0
+            libc::mlock(bytes.as_ptr() as *const libc::c_void, bytes.len()) == 0
         };
         if !locked {
             eprintln!("[vader-agent] WARN: mlock() failed (check RLIMIT_MEMLOCK); key may be swappable")
@@ -39,16 +39,16 @@ impl Drop for SecureKey {
         }
         compiler_fence(Ordering::SeqCst);
 
-        if self.locked (
+        if self.locked {
             unsafe {
                 libc::munlock(self.bytes.as_ptr() as *const libc::c_void, self.bytes.len());
             }
-        )
+        }
     }
 }
 
 /// Calls the linux getrandom call, will handle EINTR and partial reads
-fn fill_getrandom(buf: &mut [u8]) -> io::Rasult<()> {
+fn fill_getrandom(buf: &mut [u8]) -> io::Result<()> {
     let mut filled = 0;
     while filled < buf.len() {
         let remaining = &mut buf[filled..];
@@ -74,7 +74,7 @@ fn fill_getrandom(buf: &mut [u8]) -> io::Rasult<()> {
 }
 
 /// Apply kernel-level self-defense for this agent
-pub fn harden_process() -> io::Result<> {
+pub fn harden_process() -> io::Result<()> {
     //refuse to boot silently under debug
     if let Some(tracer_pid) = detect_tracer_pid() {
         return Err(io::Error::new(
