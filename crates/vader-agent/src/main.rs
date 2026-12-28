@@ -1,4 +1,3 @@
-hardening::harden_process().expect("FATAL: process hardening failed");
 use tokio::sync::mpsc;
 use vader_core::PolicyAuthority;
 use vader_crypto::LogRatchet;
@@ -6,6 +5,8 @@ use vader_events::{SecurityEvent};
 use std::fs::File;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+mod hardening;
 
 mod proc_collector;
 use std::sync::Arc;
