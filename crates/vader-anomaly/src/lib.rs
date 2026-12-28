@@ -99,8 +99,8 @@ pub struct ConformalCalibrator {
 }
 
 impl ConformalCalibrator {
-    pub fn try_new(mut calibration: Vec<f64>) -> Result<Self, AnomalyError> {
-        if sorted_scores.is_empty() {
+    pub fn try_new(mut calibration_scores: Vec<f64>) -> Result<Self, AnomalyError> {
+        if calibration_scores.is_empty() {
             return Err(AnomalyError::EmptyCalibration)
         }
         if calibration_scores.iter().any(|s| !s.is_finite()) {

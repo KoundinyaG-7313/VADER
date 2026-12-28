@@ -3,7 +3,7 @@
 use chrono:: {DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use vader_core::{ProcessIdentity, Tainted};
+use vader_core::{ProcessIdentity, Tainted, sanitize_display_text};
 
 pub const CURRENT_SCHEMA_VERSION: u16 = 1;
 
