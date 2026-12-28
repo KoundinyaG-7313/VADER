@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+libc = "0.2"
 serde_json.workspace = true
 tokio.workspace = true
 vader-core = { path = "../vader-core" }
