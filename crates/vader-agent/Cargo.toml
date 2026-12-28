@@ -2,9 +2,13 @@
 name = "vader-agent"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
-libc = "0.2"
+libc.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 vader-core = { path = "../vader-core" }
