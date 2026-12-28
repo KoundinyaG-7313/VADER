@@ -134,7 +134,7 @@ pub fn sanitize_display_text(input: &str, max_chars: usize) -> String {
 #[serde(deny_unknown_fields)]
 pub struct ProcessIdentity {
     pub pid: u32,
-    pub start_time_ns: u64,
+    pub start_time_ticks: u64,
     pub boot_id: String,
 }
 

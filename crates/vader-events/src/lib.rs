@@ -88,6 +88,5 @@ mod tests {
             fsuid: 0,
             executable: Some(Tainted::new("/tmp/a\x1b[2Jb".into()))
         };
-        assert_eq!(ctx.sanitized_executable(64).as_deref(), Some("/tmp/a\\u{1b}{2Jb}"));
-    }
+        assert_eq!(ctx.sanitized_executable(64).as_deref(), Some("/tmp/a\\u{1b}[2Jb"));    }
 }
