@@ -1,3 +1,4 @@
+hardening::harden_process().expect("FATAL: process hardening failed");
 use tokio::sync::mpsc;
 use vader_core::PolicyAuthority;
 use vader_crypto::LogRatchet;
@@ -42,8 +43,9 @@ async fn main() {
     });
 
     //use generated keys instead of hardcoded keys
-    let mut ratchet = LogRatchet::new(generate_boot_key());
-    println!("[vader-agent] watching for new processes... (press Ctrl+C to stop)");
+    let boot_key = hardening::SecureKey::generate().expect("FATAL: CSPRNG failed");
+    let mut ratchet = LogRatchet::new(*boot_key.as_bytes());
+    drop(boot_key); //immedieately zeroize to unlock temporary seed copy
 
     loop {
         tokio::select! {
