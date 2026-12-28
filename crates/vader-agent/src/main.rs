@@ -23,6 +23,8 @@ fn generate_boot_key() -> [u8; 32] {
 
 #[tokio::main]
 async fn main() {
+    hardening::harden_process().expect("FATAL: process hardening failed");
+
     let _authority = PolicyAuthority::claim_once()
         .expect("FATAL: PolicyAuthority already claimed");
 
