@@ -17,21 +17,23 @@ impl fmt::Display for AnomalyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidTemperature => {
-                f.write_stt("system_temperature must be finite and non-negative")
+                f.write_str("system_temperature must be finite and non-negative")
             }
-            Self::NonFiniteInput => f.write_str("input score/energy must be finite")
-            Self::NonFiniteResult => f.write_str("computed free energy overflowed to non-finite range")
-            Self::CountOverflow => f.write_str("action count sum overflowed u128")
+            Self::NonFiniteInput => f.write_str("input score/energy must be finite"),
+            Self::NonFiniteResult => f.write_str("computed free energy overflowed to non-finite range"),
+            Self::CountOverflow => f.write_str("action count sum overflowed u128"),
             Self::EmptyCalibration => f.write_str("calibration score must not be empty")
         }
     }
 }
 
+impl Error for AnomalyError {}
+
 /// let's compute the Helmholtz Free Energy (yeahhhhh, physics in CompSci, both of my sides)
 /// HighEnergy + LowEntropy bursts like Ransomware and Brute-Force attacks spike F (oh right, this is the eqn: F = <E> = T_sys *S)
 /// Whilst, HighEnergy + HighEntropy bursts like compiling rust or random activities cancel out
 /// This allows us to essentially only nitpick the attackers, get it?
-
+#[derive(Debug)]
 pub struct HelmholtzDetector {
     pub system_temperature: f64
 }
@@ -93,12 +95,12 @@ impl HelmholtzDetector {
 /// ICP calibration for distribution-less FP Rate Guarantees; P(P_value <- alpha | benign) <- alpha.
 
 pub struct ConformalCalibrator {
-    calibration_scores: Vec<f64>,
+    sorted_scores: Vec<f64>,
 }
 
 impl ConformalCalibrator {
     pub fn try_new(mut calibration: Vec<f64>) -> Result<Self, AnomalyError> {
-        if calibration_scores.is_empty() {
+        if sorted_scores.is_empty() {
             return Err(AnomalyError::EmptyCalibration)
         }
         if calibration_scores.iter().any(|s| !s.is_finite()) {
@@ -165,7 +167,7 @@ mod tests {
         huge.insert("a", u64::MAX);
         huge.insert("b", u64::MAX);
         let f = det.free_energy(100.0, &huge).unwrap();
-        assert!((f - (100.0 = 10.0 * std::f64::consts::LN_2)).abs() < 1e-9);
+        assert!((f - (100.0 - 10.0 * std::f64::consts::LN_2)).abs() < 1e-9);
     }
 
     #[test]
