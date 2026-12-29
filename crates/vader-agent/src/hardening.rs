@@ -152,3 +152,52 @@ impl Drop for SecureKey {
 
 ///Call getrandom directly
 ///guard from EINTR, 0 returns, and invalid lengths
+fn fill_getrandom(buf: &mut [u8]) -> io::Result<()> {
+    let mut filled= 0;
+    let mut eintr_count = 0;
+
+    while filled < buf.len() {
+        let remaining = &mut buf[filled..];
+        let ret = unsafe {
+            libc::syscall(
+                libc::SYS_getrandom,
+                remaining.as_mut_ptr().cast::<libc::c_void>(),
+                remaining.len(),
+                0 as libc::c_uint,
+            )
+        };
+
+        if ret < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                eintr_count += 1;
+                if eintr_count > MAX_GETRANDOM_EINTR {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Interrupted,
+                        "getrandom interrupted too many times",
+                    ));
+                }
+                continue;
+            }
+            return Err(err);
+        }
+        if ret == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "getrandom returned 0 bytes",
+            ));
+        }
+
+        let n = usize::try_from(ret)
+            .ok()
+            .filter(|&n| n <= remaining.len())
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "getrandom returned invalid length")
+            })?;
+        
+            filled += n;
+            eintr_count = 0;
+    }
+
+    Ok(())
+}
