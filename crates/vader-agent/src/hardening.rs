@@ -1,138 +1,154 @@
+use std::fmt;
 use std::fs;
-use std::io;
-use std::ptr;
+use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
+use std::ptr::{self, NonNull};
 use std::sync::atomic::{Ordering, compiler_fence};
 
-/// get a 32-byte CG key locked in RAM
+const KEY_LEN: usize = 32;
+pub(crate) const MAX_STATUS_BYTES: usize = 64 * 1024;
+const MAX_GETRANDOM_EINTR: usize = 64;
+const CLOSE_RANGE_CLOEXEC: libc::c_uint = 1 << 2;
+
+//32-byte CG key isolated in a dedicated mmap page with 'PROT_NONE' guard pages
+//excluded from core dumps
+//wiped on fork, and locked in Physical RAM
+//readonly after initialization
+//also, volatile and unmapped on Drop
+
 pub struct SecureKey {
-    bytes: Box<[u8;32]>,
-    locked: bool,
+    base_ptr: NonNull<u8>,
+    total_len: usize,
+    page_size: usize,
+    key_page_active: bool,
 }
 
 impl SecureKey {
-    /// Generates teh bytes directly with the getrandom syscall and locks to Physcial RAM with mlock
     pub fn generate() -> io::Result<Self> {
-        let mut bytes = Box::new([0u8; 32]);
+        //sysconf must accept a constant selector without any preconditions
+        let page_size_raw = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        let page_size = usize::try_from(page_size_raw)
+            .ok()
+            .filter(|&n| n >= KEY_LEN && n.is_power_of_two())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::Other, "invalid system page size"))?;
 
-        //lock mem b4 writing entropy to stay the hell away from swap
-        let locked = unsafe {
-            libc::mlock(bytes.as_ptr() as *const libc::c_void, bytes.len()) == 0
+        let total len = page_size
+            .checked_mul(3)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::Other, "guard mapping size overlow"))?;
+
+        //anonymous private mapping
+        let raw = unsafe {
+            libc::mmap(
+                ptr::null_mut(),
+                total_len,
+                libc::PROT_NONE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            )
         };
-        if !locked {
-            eprintln!("[vader-agent] WARN: mlock() failed (check RLIMIT_MEMLOCK); key may be swappable")
+        if raw == libc::MAP_FAILED {
+            return Err(io::Error::last_os_error());
         }
 
-        fill_getrandom(&mut *bytes)?;
-        Ok(Self { bytes, locked })
+        let base_ptr = NonNull::new(raw.cast::<u8>())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::Other, "mmap returned null pointer"))?;
+
+        //wrap immendiately so any later error psth will cleanly unmap
+        let mut key = Self {
+            base_ptr,
+            total_len,
+            page_size,
+            key_page_active: false,
+        };
+
+        let key_ptr = unsafe { key.base_ptr.as_ptr().add(page_size) };
+
+        if unsafe {
+            libc::mprotect(
+                key_ptr/cast::<libc::c_void>(),
+                page_size,
+                libc::PROT_READ | libc::PROT_WRITE,
+            )
+        } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        key.key_page_active = true;
+
+        //exclude from core dumps
+        if unsafe { libc::madvise(key_ptr.cast::<libc::c_void>(), page_size, libc::MADV_DONTDUMP) }
+            != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        //Wipe page on any forked child
+        if unsafe {
+            libc::madvise(
+                key_ptr.cast::<libc::c_void>(),
+                page_size,
+                libc::MADV_WIPEONFORK,
+            )
+        } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        //fail if mlock is disabled
+        if unsafe { libc::mlock(key_ptr.cast_const().cast::<libc::c_void>(), page_size) } != 0 {
+            let err = io::Error::last_os_error();
+            return Err(io::Error::new(
+                err.kind(),
+                format!("mlock failed (check RLIMIT_MEMLOCK / uliit -l): {err}"),
+            ));
+        }
+
+        let buf = unsafe { std::slice::from_raw_parts_mut(key_ptr, KEY_LEN) };
+        fill_getrandom(buf)?;
+
+        if unsafe { libc::mprotect(key_ptr.cast::<libc::c_void>(), page_size, libc::PROT_READ) }
+            != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+
+        Ok(key)
     }
 
-    pub fn as_bytes(&self) -> &[u8; 32] {
-        &self.bytes
+    pub fn as_bytes(&self) -> &[u8; KEY_LEN] {
+        //mapping of minimum 'KEY_LEN' bytes that is unmutated post initialization.
+        unsafe { &*self.base_ptr.as_ptr().add(self.page_size).cast::<[u8, KEY_LEN]>() }
+    }
+}
+
+impl fmt::Debug for SecureKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SecureKey([REDACTED])")
     }
 }
 
 impl Drop for SecureKey {
     fn drop(&mut self) {
-        //Volatile writes will prevent the compiler from optimizing
-        for byte in self.bytes.iter_mut() {
-            unsafe { ptr::write_volatile(byte, 0) };
-        }
-        compiler_fence(Ordering::SeqCst);
-
-        if self.locked {
-            unsafe {
-                libc::munlock(self.bytes.as_ptr() as *const libc::c_void, self.bytes.len());
+        unsafe {
+            if self.key_page_active {
+                let key_ptr = self.base_ptr.as_ptr().add(self.page_size);
+                //only write if restoring RW perms succeeed to avoid SIGSEGV
+                if libc::mprotect(
+                    key_ptr.cast::<libc::cvoid>(),
+                    self.page_size,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                ) == 0
+                {
+                    for i in 0..self.page_size {
+                        ptr::write_volatile(key_ptr.add(i), 0);
+                    }
+                    compiler_fence(Ordering::SeqCst);
+                }
             }
+            //munmap to release mlock on unmapped region
+            let _ = libc::munmap(self.base_ptr.as_ptr().cast::<libc::c_void>(), self.total_len);
         }
     }
 }
 
-/// Calls the linux getrandom call, will handle EINTR and partial reads
-fn fill_getrandom(buf: &mut [u8]) -> io::Result<()> {
-    let mut filled = 0;
-    while filled < buf.len() {
-        let remaining = &mut buf[filled..];
-        let ret = unsafe {
-            libc::syscall(
-                libc::SYS_getrandom,
-                remaining.as_mut_ptr() as *mut libc::c_void,
-                remaining.len(),
-                0u32,
-            )
-        };
-
-        if ret < 0 {
-            let err = io::Error::last_os_error();
-            if err.kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Err(err);
-        }
-        filled += ret as usize;
-    }
-    Ok(())
-}
-
-/// Apply kernel-level self-defense for this agent
-pub fn harden_process() -> io::Result<()> {
-    //refuse to boot silently under debug
-    if let Some(tracer_pid) = detect_tracer_pid() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("active tracer detected (TracerPid={tracer_pid})"),
-        ));
-    }
-
-    //disable core dumps
-    let zero_rlim = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &zero_rlim) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-
-    //block all non-root ptrace reads
-    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-
-    //prevent privilege escalation
-    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-
-    Ok(())
-}
-
-///parse TracerPid and returns Some(pid) if traced.
-pub fn detect_tracer_pid() -> Option<u32> {
-    let status = fs::read_to_string("/proc/self/status").ok()?;
-    for line in status.lines() {
-        if let Some(val) = line.strip_prefix("TracerPid:") {
-            let pid = val.trim().parse::<u32>().ok()?;
-            if pid != 0 {
-                return Some(pid);
-            }
-        }
-    }
-    None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn secure_key_is_nonzero_and_unique() {
-        let k1 = SecureKey::generate().expect("getrandom failed");
-        let k2 = SecureKey::generate().expect("getrandom failed");
-        assert_ne!(k1.as_bytes(), &[0u8; 32]);
-        assert_ne!(k1.as_bytes(), k2.as_bytes());
-    }
-
-    #[test]
-    fn not_traced_during_normal_test() {
-        assert_eq!(detect_tracer_pid(), None);
-    }
-}
+///Call getrandom directly
+///guard from EINTR, 0 returns, and invalid lengths
