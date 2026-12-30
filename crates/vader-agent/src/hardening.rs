@@ -201,3 +201,84 @@ fn fill_getrandom(buf: &mut [u8]) -> io::Result<()> {
 
     Ok(())
 }
+
+///extremely strict policy for the ASCII decimal parser
+pub(crate) fn parse_ascii_u32(byte: &[u8]) -> Option<u32> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut acc: u32 = 0;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        acc = acc.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
+    }
+    Some(acc)
+}
+
+fn open_nofollow(path: &str) -> io::Result<fs::File> {
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
+///reads the war bytes without heap allocation, and fails closed instead of silently truncating when file exeeds 'buf.len()'
+pub(crate) fn read_bounded_bytes_into(path: &str, buf: &mut [u8]) -> io::Result<usize> {
+    let mut file = open_nofollow(path)?;
+    let mut filled = 0;
+
+    while filled < buf.len() {
+        match file.read(&mut buf[filled..]) {
+            Ok(0) => retun Ok(filled),
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+
+    let mut probe = [0u8; 1];
+    loop {
+        match file.read(&mut probe) {
+            Ok(0) => return Ok(filled),
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{path} exceeded {}-byte limit", buf.len()),
+                ));
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+///read capped at 'max_bytes'
+pub(crate) fn read_bounded_file(path: &str, max_bytes: usize) -> io::Result<String> {
+    let mut buf = vac![0u8; max_bytes];
+    let n = read_bounded_bytes_into(path, &mut buf)?;
+    buf.truncate(n);
+    String::from_utf8(buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+//func to mark any inherited file descriptors >= 3 as 'FD_CLOEXEC'
+fn mark_extra_fds_cloexec() -> io::Result<()> {
+    ret = unsafe {
+        libc::syscall(
+            libc::SYS_close_range,
+            3 as libc::c_uint,
+            u32::MAX as libc//::C-uint,
+            CLOSE_RANGE_CLOEXEC,
+        )
+    };
+    if ret == 0 {
+        return Ok(());
+    }
+    let err = io::Error::last_os_error();
+    match err.raw_os_error() {
+        Some(libc::ENOSYS) | Some(libc::EINVAL) => Ok(()),
+        _ => Err(err),
+    }
+}
+
