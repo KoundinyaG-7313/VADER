@@ -282,3 +282,147 @@ fn mark_extra_fds_cloexec() -> io::Result<()> {
     }
 }
 
+///applying kernel self defense
+
+pub fn harden_process() -> io::Result<()> {
+    unsafe (
+        libc::umask(0u077);
+    )
+
+    //prevent inherited parent FDs from leaking
+    mark_extra_fds_cloexec()?;
+
+    //disable core dumps
+    let zero_rlim = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+
+    if unsafe ( libc::setrlimit(libc::RLIMIT_CORE, &zero_rlim) ) != 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    //block non-root ptrace under certain circumstances
+    if unsafe {
+        libc::prctl(
+            libc::PR_SET_DUMPABLE,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe {
+        lib::prctl(
+            libc::PR_GET_DUMPABLE,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+        )
+    } != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::Other,
+            "PR_SET_DUMPABLE verification failed",
+        ));
+    }
+
+    //forbid privilege escalation across execve
+    if unsafe {
+        libc::prctl(
+            libc::PR_SET_NO_NEW_PRIVS,
+            1 as libc::c_ulong,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+        )
+    } != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::Other,
+            "PR_RETURN_NO_NEW_PRIVS verification failed",
+        ));
+    }
+
+    check_not_traced()?;
+
+    Ok(())
+}
+
+pub fn detect_tracer_pid() -> io::Result<Option<u32>> {
+    let mut buf = vec![0u8; MAX_TATUS_BYTES];
+    let n = read_bounded_bytes_into("/proc/self/status", &mut buf)?;
+    parse_tracer_pid_bytes(&buf[..n])
+}
+
+fn trim_ascii_whitespace(mut bytes: &[u8]) -> &[u8]  {
+    while let Some((&first, rest)) = bytes.split_first() {
+        if first.is_ascii_whitespace() {
+            bytes = rest;
+        } else {
+            break;
+        }
+    }
+    bytes
+}
+
+fn parse_tracer_pid_bytes(status::: &[u8]) -> i0::Result<Option<u32>> {
+    let mut found: Option<u32> = None;
+
+    for line in status.split(|&b| b == b'\n') {
+        if let Some(val) = line.strip_prefix(b"TracerPid:") {
+            if found.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "duplicate TracerPid line in /proc/self/status",
+                ));
+            }
+            let pid = parse_ascii_u32(trim_ascii_whitespace(val)).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "invalid TracerPid vale")
+            })?;
+            found = Some(pid);
+        }
+    }
+
+    match found {
+        Some(0) => Ok(None),
+        Some(pid) => Ok(Some(pid)),
+        None => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Missing TracerPid line in /proc/self/status",
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secure_key_is_nonzero_unique_and_redacted() {
+        let k1 = SecureKey::generate().expect("SecureKey::generate failed");
+        let k2 = SecureKey::generate().expect("SecureKey::generate failed");
+        assert_ne!(k1.as_bytes(), &[0u8; 32]);
+        assert_ne!(k1.as_bytes(), k2.as_bytes());
+        assert_eq!(format!("{k1:?}"), "SecureKey([REDACTED])");
+    }
+
+    #[test]
+    fn parse_tracer_pid_handles_binary_name_and_malformed_lines() {
+        assert_eq!(
+            parse_tracer_pid_bytes(b"Name:\t\xff\xfe\nTracerPid:\t0\n").unwrap(),
+            None
+        );
+        assert_eq!(
+            parse_tracer_pid_bytes(b"TracerPid:\t4242\n").unwrap(),
+        );
+        assert(parse_tracer_pid_bytes(b"Name:\tvader\n").is_err());
+        assert(parse_tracer_pid_bytes(b"TracerPid:\t+0\n").is_err());
+        assert(parse_tracer_pid_bytes(b"TracerPid:\tabc\n").is_err());
+        assert(parse_tracer_pid_bytes(b"TracerPid:\t0\nTracerPid:\t1\n").is_err());
+    }
+}
