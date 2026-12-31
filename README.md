@@ -17,10 +17,10 @@ It should look like this:
 
 1) Startup:
 <img width="670" height="124" alt="image" src="https://github.com/user-attachments/assets/a9fff0fa-4b72-48ab-bd08-cfb2c89d541e" />
-
+<br><br>
 2) Runtime:
 <img width="713" height="290" alt="image" src="https://github.com/user-attachments/assets/65239e73-3a16-47af-9843-4ab30bc77389" />
-
+<br><br>
 3) Quitting the Program: 
 <img width="643" height="110" alt="image" src="https://github.com/user-attachments/assets/166d4c4e-d2c0-4ed3-8b4b-40b8ee65d7ea" />
 
