@@ -32,7 +32,7 @@ impl SecureKey {
             .filter(|&n| n >= KEY_LEN && n.is_power_of_two())
             .ok_or_else(|| io::Error::new(io::ErrorKind::Other, "invalid system page size"))?;
 
-        let total len = page_size
+        let total_len = page_size
             .checked_mul(3)
             .ok_or_else(|| io::Error::new(io::ErrorKind::Other, "guard mapping size overlow"))?;
 
@@ -66,7 +66,7 @@ impl SecureKey {
 
         if unsafe {
             libc::mprotect(
-                key_ptr/cast::<libc::c_void>(),
+                key_ptr.cast::<libc::c_void>(),
                 page_size,
                 libc::PROT_READ | libc::PROT_WRITE,
             )
@@ -116,7 +116,7 @@ impl SecureKey {
 
     pub fn as_bytes(&self) -> &[u8; KEY_LEN] {
         //mapping of minimum 'KEY_LEN' bytes that is unmutated post initialization.
-        unsafe { &*self.base_ptr.as_ptr().add(self.page_size).cast::<[u8, KEY_LEN]>() }
+        unsafe { &*self.base_ptr.as_ptr().add(self.page_size).cast::<[u8; KEY_LEN]>() }
     }
 }
 
@@ -133,7 +133,7 @@ impl Drop for SecureKey {
                 let key_ptr = self.base_ptr.as_ptr().add(self.page_size);
                 //only write if restoring RW perms succeeed to avoid SIGSEGV
                 if libc::mprotect(
-                    key_ptr.cast::<libc::cvoid>(),
+                    key_ptr.cast::<libc::c_void>(),
                     self.page_size,
                     libc::PROT_READ | libc::PROT_WRITE,
                 ) == 0
@@ -203,7 +203,7 @@ fn fill_getrandom(buf: &mut [u8]) -> io::Result<()> {
 }
 
 ///extremely strict policy for the ASCII decimal parser
-pub(crate) fn parse_ascii_u32(byte: &[u8]) -> Option<u32> {
+pub(crate) fn parse_ascii_u32(bytes: &[u8]) -> Option<u32> {
     if bytes.is_empty() {
         return None;
     }
@@ -231,7 +231,7 @@ pub(crate) fn read_bounded_bytes_into(path: &str, buf: &mut [u8]) -> io::Result<
 
     while filled < buf.len() {
         match file.read(&mut buf[filled..]) {
-            Ok(0) => retun Ok(filled),
+            Ok(0) => return Ok(filled),
             Ok(n) => filled += n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e),
@@ -256,7 +256,7 @@ pub(crate) fn read_bounded_bytes_into(path: &str, buf: &mut [u8]) -> io::Result<
 
 ///read capped at 'max_bytes'
 pub(crate) fn read_bounded_file(path: &str, max_bytes: usize) -> io::Result<String> {
-    let mut buf = vac![0u8; max_bytes];
+    let mut buf = vec![0u8; max_bytes];
     let n = read_bounded_bytes_into(path, &mut buf)?;
     buf.truncate(n);
     String::from_utf8(buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
@@ -264,11 +264,11 @@ pub(crate) fn read_bounded_file(path: &str, max_bytes: usize) -> io::Result<Stri
 
 //func to mark any inherited file descriptors >= 3 as 'FD_CLOEXEC'
 fn mark_extra_fds_cloexec() -> io::Result<()> {
-    ret = unsafe {
+    let ret = unsafe {
         libc::syscall(
             libc::SYS_close_range,
             3 as libc::c_uint,
-            u32::MAX as libc//::C-uint,
+            u32::MAX as libc::c_uint,
             CLOSE_RANGE_CLOEXEC,
         )
     };
@@ -285,9 +285,9 @@ fn mark_extra_fds_cloexec() -> io::Result<()> {
 ///applying kernel self defense
 
 pub fn harden_process() -> io::Result<()> {
-    unsafe (
-        libc::umask(0u077);
-    )
+    unsafe {
+        libc::umask(0o077);
+    }
 
     //prevent inherited parent FDs from leaking
     mark_extra_fds_cloexec()?;
@@ -298,7 +298,7 @@ pub fn harden_process() -> io::Result<()> {
         rlim_max: 0,
     };
 
-    if unsafe ( libc::setrlimit(libc::RLIMIT_CORE, &zero_rlim) ) != 0 {
+    if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &zero_rlim) } != 0 {
         return Err(io::Error::last_os_error());
     }
 
@@ -316,7 +316,7 @@ pub fn harden_process() -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     if unsafe {
-        lib::prctl(
+        libc::prctl(
             libc::PR_GET_DUMPABLE,
             0 as libc::c_ulong,
             0 as libc::c_ulong,
@@ -353,8 +353,18 @@ pub fn harden_process() -> io::Result<()> {
     Ok(())
 }
 
+pub fn check_not_traced() -> io::Result<()> {
+    if let Some(tracer_pid) = detect_tracer_pid()? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("active tracer detected (TracerPid={tracer_pid})"),
+        ));
+    }
+    Ok(())
+}
+
 pub fn detect_tracer_pid() -> io::Result<Option<u32>> {
-    let mut buf = vec![0u8; MAX_TATUS_BYTES];
+    let mut buf = vec![0u8; MAX_STATUS_BYTES];
     let n = read_bounded_bytes_into("/proc/self/status", &mut buf)?;
     parse_tracer_pid_bytes(&buf[..n])
 }
@@ -370,7 +380,7 @@ fn trim_ascii_whitespace(mut bytes: &[u8]) -> &[u8]  {
     bytes
 }
 
-fn parse_tracer_pid_bytes(status::: &[u8]) -> i0::Result<Option<u32>> {
+fn parse_tracer_pid_bytes(status: &[u8]) -> io::Result<Option<u32>> {
     let mut found: Option<u32> = None;
 
     for line in status.split(|&b| b == b'\n') {
@@ -419,10 +429,11 @@ mod tests {
         );
         assert_eq!(
             parse_tracer_pid_bytes(b"TracerPid:\t4242\n").unwrap(),
+            Some(4242)
         );
-        assert(parse_tracer_pid_bytes(b"Name:\tvader\n").is_err());
-        assert(parse_tracer_pid_bytes(b"TracerPid:\t+0\n").is_err());
-        assert(parse_tracer_pid_bytes(b"TracerPid:\tabc\n").is_err());
-        assert(parse_tracer_pid_bytes(b"TracerPid:\t0\nTracerPid:\t1\n").is_err());
+        assert!(parse_tracer_pid_bytes(b"Name:\tvader\n").is_err());
+        assert!(parse_tracer_pid_bytes(b"TracerPid:\t+0\n").is_err());
+        assert!(parse_tracer_pid_bytes(b"TracerPid:\tabc\n").is_err());
+        assert!(parse_tracer_pid_bytes(b"TracerPid:\t0\nTracerPid:\t1\n").is_err());
     }
 }

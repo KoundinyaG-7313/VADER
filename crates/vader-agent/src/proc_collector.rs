@@ -48,11 +48,14 @@ fn read_process(pid: u32, boot_id: &str) -> Option<ProcessContext> {
     Some(ProcessContext {
         identity: ProcessIdentity {
             pid,
-            start_time_ns: start_ticks,
+            start_time_ticks: start_ticks,
             boot_id: boot_id.to_string(),
         },
         ppid,
-        uid,
+        ruid: uid,
+        euid: uid,
+        suid: uid,
+        fsuid:uid,
         executable,
     })
 }

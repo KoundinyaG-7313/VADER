@@ -21,7 +21,7 @@ fn generate_boot_key() -> [u8; 32] {
     key
 }
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() {
     hardening::harden_process().expect("FATAL: process hardening failed");
 
@@ -47,7 +47,8 @@ async fn main() {
 
     //use generated keys instead of hardcoded keys
     let boot_key = hardening::SecureKey::generate().expect("FATAL: CSPRNG failed");
-    let mut ratchet = LogRatchet::new(*boot_key.as_bytes());
+    let mut ratchet = LogRatchet::try_new(boot_key.as_bytes())
+        .expect("LogRatchet initialization failed");
     drop(boot_key); //immedieately zeroize to unlock temporary seed copy
 
     loop {
@@ -59,10 +60,9 @@ async fn main() {
             }
             Some(ev) = rx.recv() => {
                 let bytes = serde_json::to_vec(&ev).expect("event serialization failure");
-                let sealed = ratchet.seal_batch(&bytes);
-
-                let (pid, ppid, uid) = ev.process.as_ref().map_or((0,0,0), |p| {
-                    (p.identity.pid, p.ppid, p.uid)
+                let sealed = ratchet.seal_batch(&bytes).expect("ratchet seal_batch failed");
+                let (pid, ppid, euid) = ev.process.as_ref().map_or((0,0,0), |p| {
+                    (p.identity.pid, p.ppid, p.euid)
                 });
 
                 println!(
@@ -70,7 +70,7 @@ async fn main() {
                     sealed.sequence,
                     pid,
                     ppid,
-                    uid,
+                    euid,
                     dropped_events.load(Ordering::Relaxed)
                 );
             }
@@ -79,13 +79,12 @@ async fn main() {
 
     while let Ok(ev) = rx.try_recv() {
         let bytes = serde_json::to_vec(&ev).expect("event serialization failed");
-        let sealed = ratchet.seal_batch(&bytes);
-        let (pid, ppid, uid) = ev.process.as_ref().map_or((0,0,0), |p| {
-            (p.identity.pid, p.ppid, p.uid)
+        let sealed = ratchet.seal_batch(&bytes).expect("ratchet seal_batch failed");        let (pid, ppid, euid) = ev.process.as_ref().map_or((0,0,0), |p| {
+            (p.identity.pid, p.ppid, p.euid)
         });
         println!(
             "[vader-agent] sealed seq={} pid={} ppid={} uid={} dropped={}",
-            sealed.sequence, pid, ppid, uid, dropped_events.load(Ordering::Relaxed)
+            sealed.sequence, pid, ppid, euid, dropped_events.load(Ordering::Relaxed)
         );
     }
 
