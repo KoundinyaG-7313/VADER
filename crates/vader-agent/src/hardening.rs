@@ -428,8 +428,8 @@ mod tests {
             None
         );
         assert_eq!(
-            parse_tracer_pid_bytes(b"TracerPid:\t4242\n").unwrap(),
-            Some(4242)
+            parse_tracer_pid_bytes(b"TracerPid:\t3742\n").unwrap(),
+            Some(3742)
         );
         assert!(parse_tracer_pid_bytes(b"Name:\tvader\n").is_err());
         assert!(parse_tracer_pid_bytes(b"TracerPid:\t+0\n").is_err());
